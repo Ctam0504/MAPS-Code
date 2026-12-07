@@ -13,6 +13,8 @@ GraphRAG-based context pipeline and a sandbox that supports Python, Java, and C.
   language-specific skills are enabled in the default mode.
 - **Sandbox** runs generated projects through language-specific drivers.
 
+![MAPS-Code architecture](images/Architect.png "MAPS-Code architecture")
+
 ## Repository structure
 
 ```text
