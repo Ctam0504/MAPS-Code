@@ -31,6 +31,7 @@ class PlannerAgent(BaseAgent):
             base_url=base_url,
             temperature=0.1
         )
+        self.on_tool_event = None
 
     def _get_language_guidelines(self, lang: str) -> str:
         lang_lower = lang.lower()
@@ -63,10 +64,34 @@ QUY TẮC BẮT BUỘC DÀNH CHO PYTHON:
         if not folder or not os.path.exists(folder):
             return ""
         try:
+            if self.on_tool_event:
+                self.on_tool_event({
+                    "agent": "planner",
+                    "tool": "GraphRAG (AST + Manifest)",
+                    "args": {"folder": folder},
+                    "status": "running",
+                })
             graph, _ = parse_codebase_to_graph_and_chunks(folder)
             if graph.number_of_nodes() == 0:
+                if self.on_tool_event:
+                    self.on_tool_event({
+                        "agent": "planner",
+                        "tool": "GraphRAG (AST + Manifest)",
+                        "args": {"folder": folder},
+                        "status": "done",
+                        "result_preview": "Không tìm thấy node mã nguồn nào trong thư mục.",
+                    })
                 return ""
-            return GraphRAGRetriever.get_codebase_manifest(graph)
+            manifest = GraphRAGRetriever.get_codebase_manifest(graph)
+            if self.on_tool_event:
+                self.on_tool_event({
+                    "agent": "planner",
+                    "tool": "GraphRAG (AST + Manifest)",
+                    "args": {"folder": folder},
+                    "status": "done",
+                    "result_preview": f"Trích xuất {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges.\n{manifest[:400]}",
+                })
+            return manifest
         except Exception as e:
             print(f"⚠️ [Planner] Bỏ qua trích xuất GraphRAG do lỗi: {e}")
             return ""

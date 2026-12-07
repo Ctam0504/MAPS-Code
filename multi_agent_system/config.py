@@ -47,15 +47,15 @@ EMBEDDING_MODEL: str = os.environ.get(
 
 # Tham số sinh text của LLM
 LLM_TEMPERATURE: float = 0.1
-LLM_NUM_CTX: int = 16384
-LLM_NUM_PREDICT: int = 4096
+LLM_NUM_CTX: int = -1
+LLM_NUM_PREDICT: int = -1
 LLM_TIMEOUT: int = 300  # Giây
 
 # ==============================================================================
 # 2. CẤU HÌNH BỘ ĐIỀU PHỐI VÀ VÒNG LẶP TỰ SỬA LỖI (SELF-CORRECTION)
 # ==============================================================================
 # Số vòng lặp tối đa sửa lỗi giữa Planner - Coder - Tester - Reviewer
-MAX_SELF_CORRECTION_CYCLES: int = 10
+MAX_SELF_CORRECTION_CYCLES: int = 5
 
 # Số vòng kiểm thử thành công liên tiếp cần đạt để coi là hoàn toàn ổn định
 STABILITY_THRESHOLD: int = 1
@@ -81,7 +81,7 @@ DEFAULT_TARGET_LANGUAGE: str = "c"
 SANDBOX_USE_DOCKER: bool = False
 SANDBOX_DOCKER_BASE_IMAGE: str = "gcc:latest"
 SANDBOX_DOCKER_JAVA_IMAGE: str = "eclipse-temurin:17-jdk"
-SANDBOX_TIMEOUT_SECONDS: float = 15.0
+SANDBOX_TIMEOUT_SECONDS: float = 5.0
 SANDBOX_MEMORY_LIMIT_MB: int = 512
 
 # Các lệnh biên dịch / thực thi mặc định cho từng ngôn ngữ (chế độ local)

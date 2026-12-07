@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""
+Wrapper entrypoint for run_crosseval.py
+"""
+import sys
+import os
+
+if __name__ == "__main__":
+    from run_crosseval import main
+    main()

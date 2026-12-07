@@ -18,8 +18,8 @@ class BaseAgent:
         model_name: str,
         base_url: Optional[str] = None,
         temperature: float = 0.1,
-        num_ctx: int = 16384,
-        num_predict: int = 4096,
+        num_ctx: int = -1,
+        num_predict: int = config.LLM_NUM_PREDICT,
         timeout: int = 300
     ):
         self.provider = config.LLM_PROVIDER
@@ -66,21 +66,20 @@ class BaseAgent:
             payload: Dict[str, Any] = {
                 "model": self.model_name,
                 "messages": messages,
-                "temperature": self.temperature,
-                "max_tokens": self.num_predict
+                "temperature": self.temperature
             }
+            if self.num_predict > 0:
+                payload["max_tokens"] = self.num_predict
             if format_json:
                 payload["response_format"] = {"type": "json_object"}
 
-            try:
-                response = self.client.chat.completions.create(**payload)
-                return response.choices[0].message.content or ""
-            except Exception as e:
-                print(
-                    f"❌ [BaseAgent: {self.model_name}] "
-                    f"Lỗi khi gọi OpenAI API: {e}"
+            response = self.client.chat.completions.create(**payload)
+            choice = response.choices[0]
+            if choice.finish_reason == "length":
+                raise RuntimeError(
+                    f"[BaseAgent: {self.model_name}] OpenAI đã cắt phản hồi do giới hạn đầu ra của model."
                 )
-                return ""
+            return choice.message.content or ""
 
         url = f"{self.base_url}/api/generate"
         payload: Dict[str, Any] = {
@@ -100,14 +99,14 @@ class BaseAgent:
         if format_json:
             payload["format"] = "json"
 
-        try:
-            resp = requests.post(url, json=payload, timeout=self.timeout)
-            resp.raise_for_status()
-            data = resp.json()
-            return data.get("response", "").strip()
-        except Exception as e:
-            print(f"❌ [BaseAgent: {self.model_name}] Lỗi khi gọi Ollama API: {e}")
-            return ""
+        resp = requests.post(url, json=payload, timeout=self.timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("done_reason") == "length":
+            raise RuntimeError(
+                f"[BaseAgent: {self.model_name}] Ollama đã cắt phản hồi do chạm giới hạn sinh."
+            )
+        return data.get("response", "").strip()
 
     @staticmethod
     def extract_code_block(text: str, language: str = "") -> str:

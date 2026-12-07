@@ -43,6 +43,7 @@ class ReviewerAgent(BaseAgent):
         # 2. Bây giờ self.base_url đã tồn tại và đã được chuẩn hóa rstrip("/")
         self.max_tool_iterations = max_tool_iterations
         self.enable_tools = enable_tools
+        self.on_tool_event = None
         self.enable_skills = enable_skills
         self.timeout = config.LLM_TIMEOUT
 
@@ -239,6 +240,13 @@ class ReviewerAgent(BaseAgent):
         tool = tools_map.get(func_name)
         if not tool:
             return f"Lỗi: Không tìm thấy tool '{func_name}'."
+        if self.on_tool_event:
+            self.on_tool_event({
+                "agent": "reviewer",
+                "tool": func_name,
+                "args": args,
+                "status": "running",
+            })
         try:
             # LangChain tool hỗ trợ .invoke() (nhận dict hoặc string)
             if isinstance(args, dict):
@@ -251,9 +259,28 @@ class ReviewerAgent(BaseAgent):
                     result = tool.invoke(args)
             else:
                 result = tool.invoke(args or {})
-            return str(result)
+            result_str = str(result)
+            if self.on_tool_event:
+                self.on_tool_event({
+                    "agent": "reviewer",
+                    "tool": func_name,
+                    "args": args,
+                    "status": "done",
+                    "result_preview": result_str[:500],
+                    "result_len": len(result_str),
+                })
+            return result_str
         except Exception as e:
-            return f"Lỗi khi thực thi tool '{func_name}': {str(e)}"
+            err_str = f"Lỗi khi thực thi tool '{func_name}': {str(e)}"
+            if self.on_tool_event:
+                self.on_tool_event({
+                    "agent": "reviewer",
+                    "tool": func_name,
+                    "args": args,
+                    "status": "error",
+                    "result_preview": err_str,
+                })
+            return err_str
 
     def _normalize_tool_args(self, args: Any) -> str:
         if isinstance(args, dict):

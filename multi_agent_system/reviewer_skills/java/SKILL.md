@@ -15,8 +15,14 @@
 - Tệp kiểm thử (testharness.java) chỉ dùng để kiểm tra mã nguồn, không thuộc về mã nguồn của yêu cầu bài toán. Do đó, nếu tệp kiểm thử đưa ra các hàm hoặc assert vô lý so với yêu cầu bài toán thì lỗi ở tệp kiểm thử.
 - Không đoán nội dung mã nguồn, phải đọc mã nguồn tìm sự thật.
 ### ĐIỀU TRA CHECKED EXCEPTION:
-- Phân biệt các lỗi:
-  - `exception X is never thrown in body of corresponding try statement`: Dùng search_code tìm tệp chứa định nghĩa các hàm trong khối `try` sau đó đọc từng tệp kiểm tra xem các tệp định nghĩa hàm có throw exception tương ứng hay không. Nếu không throw thì lỗi là do tệp định nghĩa hàm.
+- Với lỗi liên quan đến checked exception, lần theo cả nơi phát sinh exception và hợp đồng khai báo của các method trên đường gọi. Không dừng ở file hoặc dòng mà compiler báo lỗi; có thể cần đọc thêm các file định nghĩa method liên quan để xác định root cause.
+- Phân biệt `throw` trong thân method với `throws` trong chữ ký method: caller chỉ phải xử lý checked exception nếu method được gọi khai báo ném exception đó (hoặc subtype) trong chữ ký `throws`. Việc thân method có `throw new X(...)` không tự động cho phép caller catch `X`.
+- Nếu method ném checked exception nhưng không catch tại chỗ và cũng không khai báo `throws X`, lỗi gốc là ở method đó. Kiểm tra yêu cầu/plan để quyết định method cần khai báo `throws X` để truyền exception lên hay cần catch và xử lý tại method đó.
+- Với lỗi `exception X is never thrown in body of corresponding try statement`:
+  1. Kiểm tra toàn bộ câu lệnh trong `try`, bao gồm lời gọi method và chữ ký `throws` của chúng. Không suy luận chỉ từ việc thân method có `throw X`.
+  2. Nếu một lời gọi trong `try` cần truyền `X` lên nhưng chữ ký method không khai báo `throws X`, lần theo method đó và xác định nơi thiếu khai báo hoặc nơi lẽ ra phải catch `X`; root cause thuộc method nguồn, không mặc định thuộc caller chỉ vì compiler chỉ dòng `catch`.
+  3. Chỉ kết luận `catch X` ở caller là thừa/sai khi không có câu lệnh nào trong `try` có thể ném `X` theo chữ ký khai báo và contract không yêu cầu truyền `X` tới caller. Khi đó, sửa caller bằng cách bỏ/đổi `catch`, hoặc sửa contract ở nguồn nếu yêu cầu thực sự cần truyền exception.
+- Nếu lỗi là `unreported exception X; must be caught or declared to be thrown`, xác định method chứa `throw` hoặc lời gọi gây lỗi; sửa bằng cách catch tại method đó nếu method có trách nhiệm xử lý, hoặc khai báo `throws X` nếu contract yêu cầu truyền exception lên. Tiếp tục kiểm tra caller để đảm bảo exception được catch hoặc khai báo tiếp.
 
 ## Phase 2: Verdict rules
 ### NGUYÊN TẮC PHÂN CHIA TRÁCH NHIỆM TỆP:
@@ -42,6 +48,17 @@
     + mã nguồn xử lý sai yêu cầu bài toán --> Phán quyết: **CODER (LOCAL)** 
     + Testharness đưa ra các assert hoặc testcase vô lý so với yêu cầu bài toán --> phán quyết:  **TESTER (TESTCASE)**
 ### VERDICT CHO CHECKED EXCEPTION:
-- Nếu contract yêu cầu chính wrapper xử lý `X`, wrapper catch tại đó; caller chỉ được catch `X` nếu một lời gọi khác trong đúng khối `try` cũng khai báo ném `X`.
-- Với `exception X is never thrown`. Kiểm tra toàn bộ lời gọi trong khối `try` trong tệp phát sinh lỗi vì tệp định nghĩa hàm được chứa trong try đã không throw exception cho catch.
+- Phán quyết dựa trên contract và vị trí root cause đã xác minh, không chỉ dựa vào dòng compiler trỏ tới. Phân biệt nơi compiler phát hiện lỗi, caller có `try/catch`, method phát sinh `X`, và chữ ký `throws` của method đó.
+- Caller chỉ được catch checked exception `X` khi trong `try` có câu lệnh ném `X` trực tiếp hoặc có lời gọi với chữ ký khai báo `throws X` (hoặc subtype). `throw X` nằm trong thân một method khác nhưng method đó không khai báo `throws X` không làm cho caller được catch `X`.
+- Nếu method nguồn ném `X`, không catch tại chỗ, nhưng thiếu `throws X` trong khi contract yêu cầu truyền exception lên, root cause là method nguồn thiếu khai báo; hướng dẫn sửa method đó và kiểm tra chuỗi caller cần catch hoặc khai báo tiếp. Không quy lỗi cho caller chỉ vì diagnostic `exception X is never thrown in body of corresponding try statement` trỏ vào `catch`.
+- Nếu contract yêu cầu wrapper xử lý `X`, wrapper phải catch và xử lý `X` tại đó; không truyền `X` cho caller. Nếu caller vẫn catch `X` mà không có lời gọi nào khác trong cùng `try` khai báo ném `X`, `catch` ở caller là thừa/sai.
+- Nếu không có method nguồn nào vi phạm khai báo và contract không yêu cầu truyền `X` tới caller, root cause có thể là `catch` không cần thiết hoặc test/caller đặt kỳ vọng sai. Chỉ yêu cầu sửa `catch` sau khi đã kiểm tra chữ ký và contract; không xóa `catch` để che lỗi khai báo `throws` ở method nguồn.
+- Nếu một wrapper catch `X` rồi xử lý/nuốt exception và không khai báo hoặc ném lại `X`, caller không thể catch `X` chỉ vì lệnh bên trong wrapper có thể gây ra exception đó. Đối chiếu contract để chọn một hướng nhất quán: xử lý `X` trong wrapper và bỏ `catch` không hợp lệ ở caller, hoặc để wrapper truyền `X` lên bằng cách khai báo `throws` và không nuốt exception.
+- Hướng dẫn sửa phải nêu đúng file/method và chọn phương án phù hợp với contract: catch và xử lý tại nguồn, hoặc khai báo/truyền `throws` qua chuỗi caller. Không tự ý đổi checked exception thành unchecked exception hay làm mất xử lý lỗi nếu specification không yêu cầu.
+
+### TÍNH NHẤT QUÁN CỦA PHÁN QUYẾT VÀ FILE CẦN SỬA:
+- `root_cause`, `instructions` và `failed_files` phải mô tả cùng một cách sửa. `failed_files` được Coordinator dùng để chọn file giao cho Coder, vì vậy phải liệt kê mọi file thực sự cần thay đổi theo `instructions`.
+- Nếu `instructions` yêu cầu sửa một file thì file đó bắt buộc phải có trong `failed_files`. Nếu một file chỉ được đọc làm bằng chứng, hoặc chỉ là caller nhưng không cần thay đổi, không đưa file đó vào `failed_files`.
+- Trước khi trả JSON, đối chiếu từng file trong `failed_files` với thay đổi được yêu cầu và từng file nêu trong `instructions` với danh sách đó. Nếu không khớp, sửa lại root cause/instructions hoặc danh sách file; không để Coordinator giao sửa một file khác với nơi cần khắc phục.
+- Với lỗi checked exception, nếu chọn truyền exception từ method nguồn lên caller thì liệt kê đầy đủ các file có chữ ký/API cần sửa trên đường truyền; nếu kết luận `catch` ở caller là thừa thì chỉ liệt kê caller khi instructions yêu cầu bỏ/sửa `catch`, không đồng thời yêu cầu nguồn ném exception trừ khi contract bắt buộc.
 

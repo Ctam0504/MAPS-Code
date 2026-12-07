@@ -9,7 +9,7 @@ Planner -> Coder -> Tester -> Sandbox -> Reviewer -> Tự sửa lỗi theo phân
 import os
 import time
 import datetime
-from typing import Dict, Optional, Any, List
+from typing import Dict, Optional, Any, List, Callable
 
 from multi_agent_system.schemas.multi_file_plan import MultiFilePlan
 from multi_agent_system.schemas.file_spec import FileSpec
@@ -39,8 +39,10 @@ class MultiAgentCoordinator:
         enable_shared_memory: Optional[bool] = None,
         enabled_agents: Optional[List[str]] = None,
         enable_reviewer_tools: bool = True,
-        enable_reviewer_skills: bool = True
+        enable_reviewer_skills: bool = True,
+        on_event: Optional[Callable[[Dict[str, Any]], Any]] = None
     ):
+        self.on_event = on_event
         self.output_dir = os.path.abspath(output_dir or config.DEFAULT_OUTPUT_DIR)
         self.max_cycles = max_cycles if max_cycles is not None else config.MAX_SELF_CORRECTION_CYCLES
         self.use_docker = use_docker if use_docker is not None else config.SANDBOX_USE_DOCKER
@@ -59,6 +61,9 @@ class MultiAgentCoordinator:
             enable_tools=enable_reviewer_tools,
             enable_skills=enable_reviewer_skills,
         )
+        if self.on_event:
+            self.planner.on_tool_event = lambda ev: self._emit("agent_tool", **ev)
+            self.reviewer.on_tool_event = lambda ev: self._emit("agent_tool", **ev)
         self.sandbox = MultiFileSandboxEngine(use_docker=self.use_docker)
 
         # Shared Memory giữa các Agent
@@ -73,6 +78,20 @@ class MultiAgentCoordinator:
         self.current_files: Dict[str, str] = {}
         self.current_tests: str = ""
         self.cycle_logs: List[CycleLog] = []
+
+    def _emit(self, event_type: str, **payload: Any) -> None:
+        """Phát sự kiện trạng thái cho UI (Streamlit) nếu có callback."""
+        if not self.on_event:
+            return
+        event = {
+            "type": event_type,
+            "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
+            **payload,
+        }
+        try:
+            self.on_event(event)
+        except Exception:
+            pass
 
     def _build_fallback_plan(
         self,
@@ -394,6 +413,14 @@ class MultiAgentCoordinator:
         """
         start_time = time.time()
         self.input_folder = input_folder
+        self._emit(
+            "run_started",
+            task_prompt=task_prompt,
+            enabled_agents=sorted(self.enabled_agents),
+            max_cycles=self.max_cycles,
+            output_dir=self.output_dir,
+            input_folder=input_folder,
+        )
         print("\n" + "═" * 70)
         print("🚀 BẮT ĐẦU QUY TRÌNH MULTI-AGENT CODE GENERATION ĐA TỆP")
         print("═" * 70)
@@ -405,6 +432,7 @@ class MultiAgentCoordinator:
         if input_folder and os.path.exists(input_folder):
             self.initial_files = self._load_input_folder(input_folder)
             if self.initial_files:
+                self._emit("initial_files_loaded", initial_files=dict(self.initial_files), input_folder=input_folder)
                 print(f"\n📂 [BƯỚC 0] Đã nạp thành công {len(self.initial_files)} tệp từ folder input tiền sắp xếp:")
                 for fp in self.initial_files.keys():
                     print(f"   * {fp}")
@@ -418,21 +446,35 @@ class MultiAgentCoordinator:
         coder_only_mode = self.enabled_agents == {"coder"}
         if coder_only_mode:
             self.current_plan = None
-            print("\n💻 [BƯỚC 1] Chuyển trực tiếp đề bài cho Coder; Coder tự chọn ngôn ngữ, không lập kế hoạch...")
+            language_note = (
+                f"ngôn ngữ đích {target_language.upper()}"
+                if target_language
+                else "Coder tự chọn ngôn ngữ"
+            )
+            print(
+                "\n💻 [BƯỚC 1] Chuyển trực tiếp đề bài cho Coder; "
+                f"{language_note}, không lập kế hoạch..."
+            )
+            self._emit("agent_state", agent="coder", state="working", cycle=0, label="Sinh mã nguồn trực tiếp")
+            self._emit("agent_comm", from_agent="coordinator", to_agent="coder", message=f"Giao task trực tiếp ({language_note})", cycle=0)
             generated_files = self.coder.generate_from_task(
                 task_goal=task_prompt,
-                target_language="",
+                target_language=target_language or "",
                 initial_files=self.initial_files,
             )
             lang = self._infer_language_from_generated_files(generated_files)
             self.target_language = lang
-            print(f"   -> Ngôn ngữ do Coder chọn (nhận diện từ phần mở rộng tệp): {lang.upper()}")
+            print(f"   -> Ngôn ngữ thực thi: {lang.upper()}")
             self.current_files = dict(self.initial_files)
             self.current_files.update(generated_files)
             self.initial_generated_files = list(generated_files.keys())
             self.memory.update_files(self.current_files)
+            self._emit("agent_output", agent="coder", cycle=0, title="Mã nguồn ban đầu (Coder-only)", files=dict(self.current_files), language=lang)
+            self._emit("agent_state", agent="coder", state="done", cycle=0, label=f"Đã sinh {len(generated_files)} tệp")
         elif "planner" in self.enabled_agents:
             print(f"\n📐 [BƯỚC 1] Khởi chạy Planner Agent (Shared Memory: {'BẬT' if self.enable_shared_memory else 'TẮT'})...")
+            self._emit("agent_state", agent="planner", state="working", cycle=0, label="Phân tích GraphRAG & Lập kế hoạch")
+            self._emit("agent_comm", from_agent="coordinator", to_agent="planner", message="Yêu cầu lập kế hoạch kiến trúc", cycle=0)
             self.current_plan = await self.planner.plan_codebase(
                 task_prompt=task_prompt,
                 input_folder=input_folder,
@@ -440,11 +482,20 @@ class MultiAgentCoordinator:
             )
         else:
             print("\n📐 [BƯỚC 1] Planner Agent bị tắt theo Variant; dùng fallback plan...")
+            self._emit("agent_state", agent="planner", state="idle", cycle=0, label="Dùng Fallback Plan")
             self.current_plan = self._build_fallback_plan(task_prompt, target_language)
         if not coder_only_mode:
             self.memory.update_plan(self.current_plan)
             lang = self.current_plan.target_language
             self.target_language = lang
+            self._emit(
+                "agent_output",
+                agent="planner",
+                cycle=0,
+                title="Kế hoạch kiến trúc ban đầu",
+                plan=self.current_plan.model_dump() if hasattr(self.current_plan, "model_dump") else {},
+            )
+            self._emit("agent_state", agent="planner", state="done", cycle=0, label=f"Hoàn tất Plan ({lang.upper()})")
             print(f"   -> Ngôn ngữ đích xác định: {lang.upper()}")
             print(f"   -> Mẫu kiến trúc: {self.current_plan.architecture_pattern}")
             print(f"   -> Thứ tự sinh file Topo: {self.current_plan.execution_order}")
@@ -462,6 +513,8 @@ class MultiAgentCoordinator:
         # ----------------------------------------------------------------------
         if not coder_only_mode:
             print(f"\n💻 [BƯỚC 2] Khởi chạy Coder Agent sinh mã nguồn ({lang.upper()})...")
+            self._emit("agent_comm", from_agent="planner", to_agent="coder", message=f"Gửi {len(self.current_plan.files)} FileSpec & thứ tự Topo", cycle=0)
+            self._emit("agent_state", agent="coder", state="working", cycle=0, label=f"Sinh mã nguồn ({lang.upper()})")
             self.current_files = self.coder.generate_all_files(
                 plan=self.current_plan,
                 task_goal=task_prompt,
@@ -471,20 +524,27 @@ class MultiAgentCoordinator:
             )
             self.initial_generated_files = list(self.current_files.keys())
             self.memory.update_files(self.current_files)
+            self._emit("agent_output", agent="coder", cycle=0, title="Mã nguồn ban đầu", files=dict(self.current_files), language=lang)
+            self._emit("agent_state", agent="coder", state="done", cycle=0, label=f"Đã sinh {len(self.current_files)} tệp")
 
         # ----------------------------------------------------------------------
         # BƯỚC 3: TESTER SINH KỊCH BẢN KIỂM THỬ BAN ĐẦU
         # ----------------------------------------------------------------------
         if "tester" in self.enabled_agents:
             print("\n🧪 [BƯỚC 3] Khởi chạy Tester Agent sinh Test Harness...")
+            self._emit("agent_comm", from_agent="coder", to_agent="tester", message=f"Bàn giao {len(self.current_files)} tệp mã nguồn", cycle=0)
+            self._emit("agent_state", agent="tester", state="working", cycle=0, label="Thiết kế Test Harness")
             self.current_tests = self.tester.generate_tests(
                 task_goal=task_prompt,
                 files_dict=self.current_files,
                 target_language=lang
             )
+            self._emit("agent_output", agent="tester", cycle=0, title="Test Harness ban đầu", test_code=self.current_tests, language=lang)
+            self._emit("agent_state", agent="tester", state="done", cycle=0, label=f"{len(self.current_tests.splitlines())} dòng test")
         else:
             print("\n🧪 [BƯỚC 3] Tester Agent bị tắt theo Variant; bỏ qua Test Harness...")
             self.current_tests = ""
+            self._emit("agent_state", agent="tester", state="idle", cycle=0, label="Tester đã tắt")
         self.memory.update_tests(self.current_tests)
 
         # ----------------------------------------------------------------------
@@ -494,9 +554,13 @@ class MultiAgentCoordinator:
 
         for cycle in range(1, self.max_cycles + 1):
             print(f"\n{'─' * 25} VÒNG TỰ SỬA LỖI {cycle}/{self.max_cycles} {'─' * 25}")
+            self._emit("cycle_started", cycle=cycle, max_cycles=self.max_cycles)
             
             # 4.1 Thực thi mã nguồn trong Sandbox Engine
             print(f"⚙️ [Sandbox] Đang thực thi kiểm thử đa tệp ({'Docker' if self.use_docker else 'Local Subprocess'})...")
+            src_agent = "tester" if "tester" in self.enabled_agents else "coder"
+            self._emit("agent_comm", from_agent=src_agent, to_agent="sandbox", message=f"Gửi mã nguồn & test chạy vòng {cycle}", cycle=cycle)
+            self._emit("agent_state", agent="sandbox", state="working", cycle=cycle, label=f"Thực thi kiểm thử vòng {cycle}")
             req = ExecutionRequest(
                 language=lang,
                 files=self.current_files,
@@ -505,6 +569,24 @@ class MultiAgentCoordinator:
                 memory_limit_mb=config.SANDBOX_MEMORY_LIMIT_MB
             )
             exec_res = self.sandbox.execute(req)
+            self._emit(
+                "agent_output",
+                agent="sandbox",
+                cycle=cycle,
+                title=f"Kết quả Sandbox Vòng {cycle}",
+                status=exec_res.status.value,
+                exit_code=exec_res.exit_code,
+                execution_time_ms=exec_res.execution_time_ms,
+                stdout=exec_res.stdout or "",
+                stderr=exec_res.stderr or "",
+            )
+            self._emit(
+                "agent_state",
+                agent="sandbox",
+                state="done" if exec_res.status == ExecutionStatus.SUCCESS else "error",
+                cycle=cycle,
+                label=f"{exec_res.status.value} ({exec_res.execution_time_ms:.0f} ms)",
+            )
 
             print(f"   -> Trạng thái: {exec_res.status.value} (Mã thoát: {exec_res.exit_code}, Thời gian: {exec_res.execution_time_ms} ms)")
             if exec_res.stdout:
@@ -558,6 +640,8 @@ class MultiAgentCoordinator:
                 break
 
             print(f"\n⚖️ [Reviewer] Thẩm định lỗi và phân định trách nhiệm...")
+            self._emit("agent_comm", from_agent="sandbox", to_agent="reviewer", message=f"Gửi log lỗi ({exec_res.status.value})", cycle=cycle)
+            self._emit("agent_state", agent="reviewer", state="working", cycle=cycle, label=f"Điều tra lỗi vòng {cycle}")
             err_details = f"Exit Code: {exec_res.exit_code}\nSTDERR:\n{exec_res.stderr}\nSTDOUT:\n{exec_res.stdout}"
             decision = self.reviewer.review(
                 task_goal=task_prompt,
@@ -597,7 +681,23 @@ class MultiAgentCoordinator:
             adjustment_logs: List[str] = []
             target_files_to_fix_list: Optional[List[str]] = None
 
+            self._emit(
+                "agent_output",
+                agent="reviewer",
+                cycle=cycle,
+                title=f"Phán quyết Reviewer Vòng {cycle}",
+                target=decision.target.value,
+                error_category=decision.error_category,
+                root_cause=decision.root_cause,
+                instructions=decision.instructions,
+                failed_files=getattr(decision, "failed_files", []) or [],
+                auto_fix_note=auto_fix_note,
+            )
+            self._emit("agent_state", agent="reviewer", state="done", cycle=cycle, label=f"Chỉ định -> {decision.target.value}")
+
             if decision.target == ReviewTarget.PLANNER and "planner" in self.enabled_agents:
+                self._emit("agent_comm", from_agent="reviewer", to_agent="planner", message=f"Tái cấu trúc plan ({decision.error_category})", cycle=cycle)
+                self._emit("agent_state", agent="planner", state="working", cycle=cycle, label=f"Refine plan vòng {cycle}")
                 print("   🛠️ [Điều chỉnh] Planner Agent đang tái cấu trúc kế hoạch kiến trúc...")
                 adjustment_logs.append("Planner Agent đang tái cấu trúc kế hoạch kiến trúc...")
                 self.current_plan = await self.planner.refine_plan(
@@ -617,6 +717,16 @@ class MultiAgentCoordinator:
                     print(f"         interface_summary: {file_spec.interface_summary}")
                 print("   🛠️ [Điều chỉnh] Coder Agent đồng bộ lại các file mã nguồn...")
                 adjustment_logs.append("Coder Agent đồng bộ lại các file mã nguồn theo kế hoạch mới...")
+                self._emit(
+                    "agent_output",
+                    agent="planner",
+                    cycle=cycle,
+                    title=f"Kế hoạch cập nhật (Vòng {cycle})",
+                    plan=self.current_plan.model_dump() if hasattr(self.current_plan, "model_dump") else {},
+                )
+                self._emit("agent_state", agent="planner", state="done", cycle=cycle, label=f"Đã cập nhật Plan vòng {cycle}")
+                self._emit("agent_comm", from_agent="planner", to_agent="coder", message="Đồng bộ mã nguồn theo plan mới", cycle=cycle)
+                self._emit("agent_state", agent="coder", state="working", cycle=cycle, label=f"Đồng bộ mã nguồn vòng {cycle}")
                 self.current_files = self.coder.generate_all_files(
                     plan=self.current_plan,
                     task_goal=task_prompt,
@@ -626,8 +736,12 @@ class MultiAgentCoordinator:
                     feedback=f"{decision.root_cause}\n{decision.instructions}"
                 )
                 self.memory.update_files(self.current_files)
+                self._emit("agent_output", agent="coder", cycle=cycle, title=f"Mã nguồn đồng bộ (Vòng {cycle})", files=dict(self.current_files), language=lang)
+                self._emit("agent_state", agent="coder", state="done", cycle=cycle, label=f"Đã đồng bộ {len(self.current_files)} tệp")
 
             elif decision.target == ReviewTarget.CODER:
+                self._emit("agent_comm", from_agent="reviewer", to_agent="coder", message=f"Sửa lỗi ({decision.error_category})", cycle=cycle)
+                self._emit("agent_state", agent="coder", state="working", cycle=cycle, label=f"Sửa lỗi vòng {cycle}")
                 target_files_to_fix: List[str] = []
 
                 reviewer_failed_files = getattr(decision, "failed_files", []) or []
@@ -692,9 +806,23 @@ class MultiAgentCoordinator:
                         with open(full_p, "w", encoding="utf-8") as f:
                             f.write(fixed_code)
 
+                self._emit(
+                    "agent_output",
+                    agent="coder",
+                    cycle=cycle,
+                    title=f"Mã nguồn sau khi sửa (Vòng {cycle})",
+                    files=dict(self.current_files),
+                    fixed_files=target_files_to_fix,
+                    adjustment_logs=adjustment_logs,
+                    language=lang,
+                )
+                self._emit("agent_state", agent="coder", state="done", cycle=cycle, label=f"Đã sửa {len(target_files_to_fix)} tệp")
+
             elif decision.target == ReviewTarget.TESTER and "tester" in self.enabled_agents:
                 print("   🛠️ [Điều chỉnh] Tester Agent đang sửa lại kịch bản kiểm thử...")
                 adjustment_logs.append("Tester Agent đang sửa lại kịch bản kiểm thử...")
+                self._emit("agent_comm", from_agent="reviewer", to_agent="tester", message=f"Sửa Test Harness ({decision.error_category})", cycle=cycle)
+                self._emit("agent_state", agent="tester", state="working", cycle=cycle, label=f"Sửa test vòng {cycle}")
                 self.current_tests = self.tester.fix_tests(
                     task_goal=task_prompt,
                     files_dict=self.current_files,
@@ -704,6 +832,8 @@ class MultiAgentCoordinator:
                     error_log=err_details
                 )
                 self.memory.update_tests(self.current_tests)
+                self._emit("agent_output", agent="tester", cycle=cycle, title=f"Test Harness cập nhật (Vòng {cycle})", test_code=self.current_tests, language=lang)
+                self._emit("agent_state", agent="tester", state="done", cycle=cycle, label=f"Đã cập nhật test vòng {cycle}")
 
             self.cycle_logs.append(CycleLog(
                 cycle=cycle,
@@ -739,7 +869,7 @@ class MultiAgentCoordinator:
         print(f"📊 Báo cáo nghiên cứu chi tiết đã lưu tại: {report_file}")
         print("═" * 70 + "\n")
 
-        return {
+        result_payload = {
             "success": success,
             "target_language": lang,
             "total_cycles": len(self.cycle_logs),
@@ -748,3 +878,13 @@ class MultiAgentCoordinator:
             "output_directory": self.output_dir,
             "report_path": report_file
         }
+        self._emit(
+            "run_completed",
+            success=success,
+            target_language=lang,
+            total_cycles=len(self.cycle_logs),
+            execution_time_seconds=round(total_elapsed, 2),
+            output_directory=self.output_dir,
+            report_path=report_file,
+        )
+        return result_payload

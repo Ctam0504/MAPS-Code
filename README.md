@@ -1,119 +1,103 @@
-# MAPS-Code: An Multi-Agentic LLMs Code Generation Multi Files
+# MAPS-Code: Multi-Agent Multi-File Code Generation
 
-<p align="center">
-  <a href="#overview">Overview</a> •
-  <a href="#framework-architecture">Architecture</a> •
-  <a href="#repository-structure">Structure</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#usage">Usage</a> •
-  <a href="#license">License</a>
-</p>
+MAPS-Code is a multi-agent framework for generating and reviewing multi-file
+code projects. Planner, Coder, Tester, and Reviewer agents work together with a
+GraphRAG-based context pipeline and a sandbox that supports Python, Java, and C.
 
----
+## Architecture
 
-## 📖 Overview
+- **Planner** retrieves relevant codebase context and creates an implementation plan.
+- **Coder** generates and revises project files from the plan.
+- **Tester** creates tests and checks generated code.
+- **Reviewer** investigates results and provides feedback. Reviewer tools and
+  language-specific skills are enabled in the default mode.
+- **Sandbox** runs generated projects through language-specific drivers.
 
-**MAPS-Code** is an adversarial multi-agent code generation framework designed to improve the effectiveness, correctness, and robustness of multi-file code generation. By orchestrating specialized agents (Planner, Coder, Tester, and Reviewer) alongside an advanced GraphRAG and sandbox execution pipeline, the system intelligently handles complex programming tasks across Python, Java, and C.
-
----
-
-## 🏗️ Framework Architecture
-
-The framework consists of distinct specialized roles collaborating through an iterative self-correction feedback loop:
-
-1. **Planner Agent:** Makes strategic plans and extracts relevant codebase context by leveraging GraphRAG.
-2. **Coder Agent:** Generates initial code implementations based on tasks, target languages, and execution plans.
-3. **Tester Agent:** Independently designs and generates rigorous unit test cases to verify the codebase.
-4. **Reviewer Agent:** Investigates errors using function calling and coordinates feedback allocation for iterative refinement. It loads a shared review protocol and the language skill selected by `plan.target_language`; investigation guidance is used in phase 1 and verdict rules in phase 2.
-5. **Sandbox Engine:** Safely executes and tests generated code across multiple language drivers (Python, Java, C).
-
----
-
-## 📁 Repository Structure
+## Repository structure
 
 ```text
-MAPS_Code/
-├── multi_agent_system/               
+MultiAgent/
+├── images/
+│   └── Architect.png
+├── multi_agent_system/
 │   ├── agents/
-│   │   ├── __init__.py           # Core agent module
-│   │   ├── base_agent.py         # LLM protocol management, response cleaning & JSON extraction
-│   │   ├── coder_agent.py        # Code synthesis based on task, language, and plans
-│   │   ├── planner_agent.py      # Planning & codebase extraction using GraphRAG
-│   │   ├── reviewer_agent.py     # Error investigation & agent feedback allocation
-│   │   └── tester_agent.py       # Test case generation for code verification
-│   ├── reviewer_skills/
-│   │   ├── python/SKILL.md       # Python diagnostics and review rules
-│   │   ├── java/SKILL.md         # Java diagnostics and review rules
-│   │   └── c/SKILL.md            # C diagnostics and review rules
 │   ├── rag/
-│   │   ├── __init__.py           # RAG pipeline module
-│   │   ├── ast_extractor.py      # Multi-language AST parsing & extraction
-│   │   ├── graph_store.py        # Vector and graph database management
-│   │   └── rag_pipeline.py       # Semantic codebase search pipeline for the Planner
-│   ├── sandbox/    
-│   │   ├── drivers/  
-│   │   │   ├── __init__.py       # Language driver factory
-│   │   │   ├── base.py           # Abstract base class for execution drivers
-│   │   │   ├── c_driver.py       # C execution driver
-│   │   │   ├── java_driver.py    # Java execution driver
-│   │   │   └── python_driver.py  # Python execution driver
-│   │   ├── framework/
-│   │   │   ├── c/
-│   │   │   │   └── minunit.h     # Minimal Unit Testing Framework for C
-│   │   │   └── junit/            # Java Unit Testing Framework
-│   │   ├── __init__.py           # Sandbox module
-│   │   └── engine.py             # Sandbox execution pipeline
-│   ├── tools/ 
-│   │   ├── __init__.py           # System utility tools
-│   │   ├── language_detector.py  # Python, C, and Java language detector
-│   │   └── workspace_tools.py    # File reading and workspace search tools
-│   ├── config.py                 # System configuration parameters
-│   ├── coordinator.py            # Execution cycle coordinator & self-correction loop
-│   ├── main.py                   # Internal CLI entrypoint
-│   ├── memory.py                 # Shared agent memory management
-│   └── schemas.py                # Data structure schemas
-├── run_mas.py                    # Main CLI entry point
-├── requirements.txt              # Required Python dependencies
+│   ├── reviewer_skills/
+│   ├── sandbox/
+│   │   ├── drivers/
+│   │   └── frameworks/
+│   ├── schemas/
+│   ├── tools/
+│   │   ├── language_detector.py
+│   │   ├── search_code_input.py
+│   │   ├── search_code_tool.py
+│   │   └── workspace_tools.py
+│   ├── config.py
+│   ├── coordinator.py
+│   ├── main.py
+│   └── memory.py
+├── tests/
+├── ui/
+│   └── pages/
+├── .gitignore
+├── app.py
+├── run_crosseval.py
+├── run_exec.py
+├── run_mas.py
+├── run_sec.py
+├── requirements.txt
 └── README.md
 ```
-**Architect of system:**
-![Pipeline](images/Architect.png "Pipeline of project")
 
-⚙️ Installation
-Clone the repository:
+## Installation
 
-Bash
-git clone https://github.com/Ctam0504/MAPS-Code
-cd MAPS-Code
-
-install dependencies:
-
-Bash
-pip install -r requirements.txt
-
-### Chọn nhà cung cấp LLM
-
-Chỉnh `LLM_PROVIDER` trong file `.env`:
-
-```env
-LLM_PROVIDER=ollama
+```bash
+git clone https://github.com/Ctam0504/MultiAgent.git
+cd MultiAgent
+python -m venv .venv
 ```
 
-Đặt thành `openai` để dùng OpenAI API. Khi chọn OpenAI, cần cấu hình `OPENAI_API_KEY`;
-`OPENAI_API_BASE` mặc định là `https://api.openai.com/v1`. Có thể đặt `OPENAI_MODEL`
-(mặc định `gpt-4o-mini`) hoặc các biến `PLANNER_MODEL`, `CODER_MODEL`,
-`TESTER_MODEL`, `REVIEWER_MODEL` để chọn model riêng. Mặc định của chế độ local
-là Ollama tại `OLLAMA_BASE_URL` (`http://localhost:11434`).
+Activate the virtual environment, then install the project dependencies:
 
-Usage
-1. Run via CLI
-To execute the multi-agent system from the command line:
+```bash
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
 
-Bash
+python -m pip install -r requirements.txt
+```
+
+The application loads configuration from a root-level `.env` file. For the
+default Ollama provider, the defaults are `http://localhost:11434`,
+`qwen2.5-coder:7b`, and `nomic-embed-text`. Ensure the Ollama service and
+required models are available.
+
+To use OpenAI, set the following values in your local `.env` file:
+
+```env
+LLM_PROVIDER=openai
+OPENAI_API_KEY=your-api-key
+OPENAI_API_BASE=https://api.openai.com/v1
+OPENAI_MODEL=gpt-4o-mini
+```
+
+Do not commit `.env` or API keys. The `.env` file is already tracked in the
+current Git history, so the ignore rule does not remove it from tracking.
+
+## Usage
+
+Run the CLI interactively:
+
+```bash
 python run_mas.py
+```
 
-2. Select an agent mode
-The default mode enables all four agents without Reviewer tools or language-specific skills.
+Or provide a task directly:
+
+```bash
+python run_mas.py --task "Build a small URL shortener" --language python
+```
+
+Available modes:
 
 ```bash
 python run_mas.py --mode coder
@@ -122,7 +106,62 @@ python run_mas.py --mode planner-coder-tester-reviewer
 python run_mas.py --mode planner-coder-tester-reviewer-tools
 ```
 
-- `coder`: Coder only; it chooses the target language from the task, and the coordinator detects it from the generated file extensions for the sandbox.
-- `planner-coder`: Planner and Coder only; testing and review are disabled.
-- `planner-coder-tester-reviewer`: Adds Tester and Reviewer without Reviewer tools or language-specific skills; Reviewer uses the shared guidance in `multi_agent_system/reviewer_skills/common.md`.
-- `planner-coder-tester-reviewer-tools`: Enables the full pipeline, including Reviewer tools and language skills.
+The default mode is `planner-coder-tester-reviewer-tools`. The
+`planner-coder-tester-reviewer` mode runs the Reviewer without its tools or
+language-specific skills. Other CLI options include `--input-dir`,
+`--output-dir`, `--cycles`, and `--docker`; run `python run_mas.py --help` for
+the complete list.
+
+## Benchmark modes and result files
+
+The benchmark runners (`run_crosseval.py`, `run_exec.py`, and `run_sec.py`)
+support these modes:
+
+| Mode | Agents and configuration |
+| --- | --- |
+| `coder` | Coder only |
+| `planner-coder` | Planner and Coder |
+| `planner-coder-tester-reviewer-tools` | All four agents; Reviewer tools and language-specific skills are enabled |
+
+
+#### CrossCodeEval
+
+| Language | Mode | Samples | Exact Match | Mean Edit Similarity | Compile Pass |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Python | `coder` | 2,665 | 701/2,665 (26.30%) | 62.14 | 2,073/2,665 (77.79%) |
+| Python | `planner-coder` | 2,665 | 806/2,665 (30.24%) | 69.31 | 2,482/2,665 (93.13%) |
+| Java | `coder` | 2,139 | 589/2,139 (27.54%) | 62.54 | 7/2,139 (0.33%) |
+| Java | `planner-coder` | 2,139 | 669/2,139 (31.28%) | 69.56 | 8/2,139 (0.37%) |
+
+#### ExecRepoBench
+
+Each mode has 1,164 rows; 658 are skipped, leaving 506 evaluated samples.
+Pass@1 is based on whether the repository's native tests pass.
+
+| Mode | Evaluated | Pass@1 | Mean Edit Similarity |
+| --- | ---: | ---: | ---: |
+| `coder` | 506/1,164 | 22/506 (4.35%) | 33.93 |
+| `planner-coder` | 506/1,164 | 30/506 (5.93%) | 37.79 |
+| `planner-coder-tester-reviewer-tools` (`full.jsonl`) | 506/1,164 | 29/506 (5.73%) | 29.88 |
+
+#### SecRepoBench
+
+Each mode has 318 rows. Pass@1 requires a successful run; Secure Pass@1
+requires the generated output to contain the secure fix and avoid the
+vulnerable pattern.
+
+| Mode | Pass@1 | Secure Pass@1 | Rows with a `mode` field |
+| --- | ---: | ---: | ---: |
+| `coder` | 0/318 (0%) | 0/318 (0%) | 6/318 |
+| `planner-coder` | 0/318 (0%) | 0/318 (0%) | 257/318 |
+| `planner-coder-tester-reviewer-tools` (`full.jsonl`) | 0/318 (0%) | 0/318 (0%) | 26/318 |
+
+### Web interface
+
+The Streamlit interface is optional and its dependency is not included in
+`requirements.txt`. Install it separately, then start the app:
+
+```bash
+python -m pip install streamlit
+streamlit run app.py
+```

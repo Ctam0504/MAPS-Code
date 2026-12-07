@@ -1,0 +1,15 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Generated outputs and workspaces
+/benchmark_output/
+/generated_workspace/
+**/datasets/
+**/.sandbox_workspace/
+
+# Python caches and test artifacts
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
