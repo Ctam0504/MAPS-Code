@@ -81,7 +81,7 @@ DEFAULT_TARGET_LANGUAGE: str = "c"
 SANDBOX_USE_DOCKER: bool = False
 SANDBOX_DOCKER_BASE_IMAGE: str = "gcc:latest"
 SANDBOX_DOCKER_JAVA_IMAGE: str = "eclipse-temurin:17-jdk"
-SANDBOX_TIMEOUT_SECONDS: float = 5.0
+SANDBOX_TIMEOUT_SECONDS: float = 15.0
 SANDBOX_MEMORY_LIMIT_MB: int = 512
 
 # Các lệnh biên dịch / thực thi mặc định cho từng ngôn ngữ (chế độ local)
